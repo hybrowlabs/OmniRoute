@@ -311,17 +311,16 @@ export function convertUsageToQuotaInfo(
     isAntigravityProvider(context.provider) && context.requestedModel
       ? getAntigravityQuotaFamily(context.requestedModel)
       : null;
-  const providerScopedWindows =
-    requestedFamily === "gemini" || requestedFamily === "claude"
-      ? Object.fromEntries(
-          Object.entries(windows).filter(([key]) => {
-            if (key.endsWith("_weekly")) {
-              return antigravityWeeklyWindowMatchesFamily(key, requestedFamily);
-            }
-            return getAntigravityQuotaFamily(key) === requestedFamily;
-          })
-        )
-      : windows;
+  const providerScopedWindows = isScopedAntigravityFamily(requestedFamily)
+    ? Object.fromEntries(
+        Object.entries(windows).filter(([key]) => {
+          if (key.endsWith("_weekly")) {
+            return antigravityWeeklyWindowMatchesFamily(key, requestedFamily);
+          }
+          return getAntigravityQuotaFamily(key) === requestedFamily;
+        })
+      )
+    : windows;
   if (Object.keys(providerScopedWindows).length === 0) return null;
 
   const normalized = normalizeQuotaWindows(providerScopedWindows, context);
@@ -360,9 +359,31 @@ function isAntigravityProvider(provider: string | null | undefined): boolean {
   return provider === "antigravity" || provider === "agy";
 }
 
-function antigravityWeeklyWindowMatchesFamily(key: string, family: "gemini" | "claude"): boolean {
+type ScopedAntigravityFamily = "gemini" | "claude" | "argon";
+
+/**
+ * Families whose quota windows are scoped to the requested model. Argon is included so an
+ * Argon request is not judged against Claude/Gemini weekly buckets (Hybrow patch
+ * omniroute-argon-quota-patch, ported to source).
+ */
+function isScopedAntigravityFamily(
+  family: string | null | undefined
+): family is ScopedAntigravityFamily {
+  return family === "gemini" || family === "claude" || family === "argon";
+}
+
+function antigravityWeeklyWindowMatchesFamily(
+  key: string,
+  family: ScopedAntigravityFamily
+): boolean {
   if (!key.endsWith("_weekly")) return false;
-  return family === "gemini" ? key === "gemini_weekly" : key === "claude_gpt_weekly";
+  if (family === "gemini") return key === "gemini_weekly";
+  // Argon weekly reports as gemini_4_argon_weekly / argon_weekly; plans without a dedicated
+  // Argon bucket (e.g. Ultra) draw from the Gemini pool, so gemini_weekly also counts.
+  if (family === "argon") {
+    return key === "gemini_4_argon_weekly" || key === "argon_weekly" || key === "gemini_weekly";
+  }
+  return key === "claude_gpt_weekly";
 }
 
 const TIME_WINDOW_KEYS = new Set([
@@ -418,10 +439,10 @@ function normalizeQuotaWindows(
 
   // Antigravity-style weekly buckets: pick worst only inside requested family.
   const weeklyWindows = Object.entries(windows).filter(([key]) => {
-    const hasFamilyScope = requestedFamily === "gemini" || requestedFamily === "claude";
     return (
       key.endsWith("_weekly") &&
-      (!hasFamilyScope || antigravityWeeklyWindowMatchesFamily(key, requestedFamily))
+      (!isScopedAntigravityFamily(requestedFamily) ||
+        antigravityWeeklyWindowMatchesFamily(key, requestedFamily))
     );
   });
   if (weeklyWindows.length > 0 && !normalized.window7d) {

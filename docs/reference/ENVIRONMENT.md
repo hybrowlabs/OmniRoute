@@ -2185,3 +2185,7 @@ Used by `scripts/cli/omniroute-media-mcp.mjs`. Set these in the local tool proce
 ## Hybrow deployment role
 
 `OMNIROUTE_DEPLOYMENT_ROLE` defaults to unset for source installs. The Hybrow role-specific Docker images bake `primary` or `replica` into the image. `primary` enables combo target key policy in `src/sse/handlers/chat/comboTargetKeyPolicy.ts`; `replica` enables connection cooldown synchronization in `src/lib/db/providers/connectionCooldownSync.ts` when `REDIS_URL` is configured. Other values leave these role-specific behaviors disabled.
+
+| Variable | Default | Source File | Description |
+| --- | --- | --- | --- |
+| `OMNIROUTE_OPENROUTER_STT_PROVIDER` | unset | `open-sse/handlers/openrouterTranscription.ts` | Hybrow deployment default for OpenRouter speech-to-text: a comma-separated, ordered provider list sent as `provider: { order, allow_fallbacks: false }` when the request has no multipart `provider` field. An explicit `provider` field always wins, and invalid explicit JSON is rejected with 400 instead of using this default. The saved OpenRouter routing policy (ZDR, quantizations) is still merged on top. |

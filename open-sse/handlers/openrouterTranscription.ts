@@ -49,6 +49,17 @@ export function resolveOpenRouterAudioFormat(file: Blob & { name?: unknown }): s
 }
 
 /**
+ * Parse `OMNIROUTE_OPENROUTER_STT_PROVIDER`: a comma-separated, ordered list of OpenRouter
+ * provider slugs. Blank entries are dropped; an unset or empty value yields no default.
+ */
+export function parseOpenRouterSttProviderOrder(value: string | undefined): string[] {
+  if (!value) return [];
+  return value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+/**
  * Handle OpenRouter transcription via its dedicated STT endpoint.
  * Converts the multipart audio upload into OpenRouter's JSON
  * `input_audio` { data: base64, format } shape and forwards optional
@@ -95,6 +106,16 @@ export async function handleOpenRouterTranscription(
       body.provider = JSON.parse(String(preferences));
     } catch {
       return errorResponse(400, "Invalid OpenRouter provider preferences");
+    }
+  } else {
+    // Hybrow: deployment default provider order for STT. An explicit multipart `provider`
+    // field always wins (including an invalid one, which is rejected above and never falls
+    // back to this default). Fallbacks stay off so a pinned STT backend is never swapped.
+    const defaultOrder = parseOpenRouterSttProviderOrder(
+      process.env.OMNIROUTE_OPENROUTER_STT_PROVIDER
+    );
+    if (defaultOrder.length > 0) {
+      body.provider = { order: defaultOrder, allow_fallbacks: false };
     }
   }
   const routing = await applyOpenRouterRouting(body, "audio");
