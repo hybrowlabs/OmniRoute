@@ -101,3 +101,13 @@ test("saved routing policy is merged over the env default instead of replacing i
   const { bodies } = await transcribe(t, new FormData());
   assert.deepEqual(bodies[0].provider, { order: ["groq"], allow_fallbacks: false, zdr: true });
 });
+
+test("an empty provider field counts as absent and uses the env default", async (t) => {
+  process.env[ENV] = "groq";
+  t.after(() => delete process.env[ENV]);
+  const form = new FormData();
+  form.set("provider", "");
+  const { res, bodies } = await transcribe(t, form);
+  assert.equal(res.status, 200);
+  assert.deepEqual(bodies[0].provider, { order: ["groq"], allow_fallbacks: false });
+});

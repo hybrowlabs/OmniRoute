@@ -101,7 +101,8 @@ export async function handleOpenRouterTranscription(
     body.timestamp_granularities = granularities.map(String);
   }
   const preferences = formData.get("provider");
-  if (preferences !== null) {
+  // An empty field counts as absent (as the deployed chunk did) and gets the env default.
+  if (preferences !== null && String(preferences) !== "") {
     try {
       body.provider = JSON.parse(String(preferences));
     } catch {
