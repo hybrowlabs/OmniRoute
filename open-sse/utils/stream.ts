@@ -1,3 +1,5 @@
+import { currentClaudeReplay, runClaudeReplay } from "../services/claudeReplayContext.ts";
+import { createClaudeReplayCompletionGate } from "../services/claudeReplayCompletion.ts";
 import { translateResponse, initState } from "../translator/index.ts";
 import { FORMATS } from "../translator/formats.ts";
 import { appendRequestLog } from "@/lib/usageDb";
@@ -794,6 +796,10 @@ const STREAM_MODE = {
  * @param {function} options.onComplete - Callback when stream finishes: ({ status, usage }) => void
  */
 export function createSSEStream(options: StreamOptions = {}) {
+  const replayContext = currentClaudeReplay();
+  const translateWithReplay: typeof translateResponse = (...args) =>
+    runClaudeReplay(replayContext, () => translateResponse(...args));
+
   const {
     mode = STREAM_MODE.TRANSLATE,
     targetFormat,
@@ -2901,7 +2907,7 @@ export function createSSEStream(options: StreamOptions = {}) {
               requestToolIdentityMap
             );
           }
-          const translated = translateResponse(targetFormat, sourceFormat, parsed, state);
+          const translated = translateWithReplay(targetFormat, sourceFormat, parsed, state);
           if (isRetainedBudgetExceeded(state)) return abortRetainedBudget(controller);
           if (state?.cacheEvidence !== lastPropagatedCacheEvidence) {
             usage = { ...usage, cache_evidence: state?.cacheEvidence };
@@ -2926,7 +2932,7 @@ export function createSSEStream(options: StreamOptions = {}) {
             deferredCompletionTimer = setTimeout(() => {
               deferredCompletionTimer = null;
               try {
-                for (const item of translateResponse(targetFormat, sourceFormat, null, state) ||
+                for (const item of translateWithReplay(targetFormat, sourceFormat, null, state) ||
                   []) {
                   emitTranslatedClientItem(controller, item);
                 }
@@ -3504,7 +3510,7 @@ export function createSSEStream(options: StreamOptions = {}) {
                     requestToolIdentityMap
                   );
                 }
-                const translated = translateResponse(targetFormat, sourceFormat, parsed, state);
+                const translated = translateWithReplay(targetFormat, sourceFormat, parsed, state);
                 for (const item of getOpenAIIntermediateChunks(translated)) {
                   const openaiOutput = formatSSE(item, FORMATS.OPENAI);
                   reqLogger?.appendOpenAIChunk?.(openaiOutput);
@@ -3576,7 +3582,7 @@ export function createSSEStream(options: StreamOptions = {}) {
                   requestToolIdentityMap
                 );
               }
-              const translated = translateResponse(targetFormat, sourceFormat, parsed, state);
+              const translated = translateWithReplay(targetFormat, sourceFormat, parsed, state);
               if (state?.cacheEvidence !== lastPropagatedCacheEvidence) {
                 usage = { ...usage, cache_evidence: state?.cacheEvidence };
                 lastPropagatedCacheEvidence = state?.cacheEvidence;
@@ -3607,7 +3613,7 @@ export function createSSEStream(options: StreamOptions = {}) {
             // open items (reasoning, tool calls, etc.), instead of silently
             // aborting the stream and leaving partial items dangling.
             try {
-              const flushed = translateResponse(targetFormat, sourceFormat, null, state);
+              const flushed = translateWithReplay(targetFormat, sourceFormat, null, state);
               if (flushed?.length > 0) {
                 for (const item of flushed) {
                   emitTranslatedClientItem(controller, item);
@@ -3651,7 +3657,7 @@ export function createSSEStream(options: StreamOptions = {}) {
           }
 
           // Flush remaining events (only once at stream end)
-          const flushed = translateResponse(targetFormat, sourceFormat, null, state);
+          const flushed = translateWithReplay(targetFormat, sourceFormat, null, state);
 
           // Log OpenAI intermediate chunks for flushed events
           for (const item of getOpenAIIntermediateChunks(flushed)) {
@@ -3892,9 +3898,17 @@ export function createSSEStream(options: StreamOptions = {}) {
     }),
     ...createByteLengthQueueStrategies(streamBufferBytes)
   );
-  registerStreamBuyerCost(sseStream, () => buyerCostMicro);
-  trackStreamPartialUsage(sseStream, body, () => [getAccountingUsage(), observedContentLength()]);
-  return registerStreamTiming(sseStream, timing);
+  const result = replayContext
+    ? {
+        writable: sseStream.writable,
+        readable: sseStream.readable.pipeThrough(
+          createClaudeReplayCompletionGate(replayContext, sourceFormat === FORMATS.OPENAI_RESPONSES)
+        ),
+      }
+    : sseStream;
+  registerStreamBuyerCost(result, () => buyerCostMicro);
+  trackStreamPartialUsage(result, body, () => [getAccountingUsage(), observedContentLength()]);
+  return registerStreamTiming(result, timing);
 }
 
 export default createSSEStream;

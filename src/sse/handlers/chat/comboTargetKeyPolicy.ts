@@ -10,7 +10,10 @@
  */
 
 import { isReservedComboName } from "@/lib/combos/autoNames";
-import { isModelBlockedByPatterns } from "@/lib/db/apiKeys";
+import {
+  isModelAllowedForKey as checkStoredModelPolicy,
+  isModelBlockedByPatterns,
+} from "@/lib/db/apiKeys";
 import { ALL_COMBOS_ACCESS_RULE } from "@/shared/constants/comboAccess";
 import { isComboNameAllowedForKey } from "@/shared/utils/apiKeyPolicy";
 import { hasApiKeyModelRestrictions } from "@/shared/utils/resolvedModelAccess";
@@ -97,6 +100,19 @@ export async function comboTargetPassesKeyModelPolicy(
   if (!apiKey || !apiKeyInfo) return true;
 
   if (!hasApiKeyModelRestrictions(apiKeyInfo)) return true;
+
+  // Hybrow primary role: a combo granted by allowedCombos admits its targets past the per-key
+  // allow-list only. Block patterns and group deny rules still apply to every target, including
+  // targets of a combo the key names itself (upstream 3.8.55 lets a named combo override
+  // blockedModels; Hybrow primary keeps the stricter 3.8.53 behaviour). Replicas follow upstream.
+  if (
+    process.env.OMNIROUTE_DEPLOYMENT_ROLE === "primary" &&
+    isExplicitlyAllowedComboForKey(apiKeyInfo, requestedModelStr, isVirtualAutoCombo)
+  ) {
+    return checkStoredModelPolicy(apiKey, targetModelStr, undefined, undefined, {
+      allowAuthorizedComboTarget: true,
+    });
+  }
 
   if (isComboNamedForKey(apiKeyInfo, requestedModelStr, isVirtualAutoCombo)) return true;
 

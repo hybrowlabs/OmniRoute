@@ -293,6 +293,12 @@ RUN sed -i 's/[=<>~].*$//' /etc/apk/world \
 # ── Runner base ────────────────────────────────────────────────────────────
 FROM runtime-os AS runner-base
 
+# Hybrow: role-specific images bake OMNIROUTE_DEPLOYMENT_ROLE into the runtime stage. Upstream
+# 3.8.55 builds the runtime on `runtime-os` (Wolfi), not on `base`, so the ARG/ENV must live here
+# or the final image would silently lose its role (primary vs replica).
+ARG OMNIROUTE_DEPLOYMENT_ROLE=primary
+ENV OMNIROUTE_DEPLOYMENT_ROLE=${OMNIROUTE_DEPLOYMENT_ROLE}
+
 # Optional for MediaRecorder WebM uploads to MiniMax ASR. Keep the default image lean.
 ARG OMNIROUTE_INSTALL_FFMPEG=0
 RUN if [ "$OMNIROUTE_INSTALL_FFMPEG" = "1" ]; then \
@@ -484,7 +490,7 @@ RUN apk add --no-cache git openssh-client \
 # its launcher materialized and OpenClaw finalizes its packaged dist offline.
 RUN --mount=type=cache,id=s/92ca8a61-c1ba-421f-a389-d48ac7258c2d-npm-cache,target=/root/.npm \
   npm install -g --ignore-scripts --include=optional --no-audit --no-fund @openai/codex@0.165.0 \
-  && npm install -g --ignore-scripts --include=optional --no-audit --no-fund @anthropic-ai/claude-code@2.1.260 \
+  && npm install -g --ignore-scripts --include=optional --no-audit --no-fund @anthropic-ai/claude-code@2.1.308 \
   && npm install -g --ignore-scripts --include=optional --no-audit --no-fund droid@0.212.0 \
   && npm install -g --ignore-scripts --include=optional --no-audit --no-fund openclaw@2026.9.1 \
   && npm install -g --ignore-scripts --include=optional --no-audit --no-fund @qoder-ai/qodercli@1.1.63

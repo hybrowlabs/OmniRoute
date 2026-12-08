@@ -84,6 +84,7 @@ import {
 } from "../../services/codexAccount/fences.ts";
 import { MEMORY_BUILTIN_TOOL_NAMES } from "@/lib/skills/memoryBuiltins";
 
+import { flushClaudeReplay } from "../../services/claudeReplayContext.ts";
 import { storeSemanticCacheResponse } from "../chatCore/semanticCacheStore.ts";
 import {
   isAntigravityProvider,
@@ -1218,6 +1219,9 @@ export async function runNonStreamingResponse(deps: NonStreamingDeps) {
       extractFacts,
       log,
     });
+
+    // Shared replay state must be durable before this response can be cached or replayed.
+    await flushClaudeReplay();
 
     // ── Phase 9.1: Cache store (non-streaming, temp=0) ──
     storeSemanticCacheResponse({

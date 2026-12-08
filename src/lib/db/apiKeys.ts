@@ -1922,7 +1922,8 @@ export async function isModelAllowedForKey(
   key: string | null | undefined,
   modelId: string | null | undefined,
   resolvedModelId?: string | null,
-  scopedKeyId?: string
+  scopedKeyId?: string,
+  options: { allowAuthorizedComboTarget?: boolean } = {}
 ): Promise<boolean> {
   // If no key provided, allow (request may be using different auth method like JWT)
   // If no modelId provided, deny (invalid request)
@@ -1947,7 +1948,7 @@ export async function isModelAllowedForKey(
 
   // Check permission cache
   const cached = getCachedModelPermission(cacheKey, now, catalogGeneration);
-  if (cacheable && cached !== undefined) {
+  if (cacheable && !options.allowAuthorizedComboTarget && cached !== undefined) {
     return cached;
   }
 
@@ -1971,11 +1972,12 @@ export async function isModelAllowedForKey(
         return prefix && !isReservedProviderPrefix(prefix) ? prefix : null;
       },
       isDeniedUnderCanonicalProvider,
-    }
+    },
+    { allowAuthorizedComboTarget: options.allowAuthorizedComboTarget }
   );
 
   // Preserve the cache boundary: early block/publication denials were never cached.
-  if (cacheable && decision.reason === "permissions") {
+  if (cacheable && !options.allowAuthorizedComboTarget && decision.reason === "permissions") {
     evictModelPermissionCache();
     setCachedModelPermission(cacheKey, decision.allowed, now, catalogGeneration);
   }
