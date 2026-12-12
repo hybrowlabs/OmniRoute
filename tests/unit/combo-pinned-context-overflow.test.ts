@@ -22,6 +22,8 @@ process.env.DISABLE_SQLITE_AUTO_BACKUP = "true";
 const { handleComboChat } = await import("../../open-sse/services/combo.ts");
 const { recordSessionModelUsage, getLastSessionModel } =
   await import("../../src/lib/db/contextHandoffs.ts");
+const { scopeHandoffSessionId } =
+  await import("../../open-sse/services/combo/handoffSessionScope.ts");
 const { closeCallLogSaves } = await import("../../src/lib/usage/callLogs.ts");
 const { resetDbInstance } = await import("../../src/lib/db/core.ts");
 const { createProviderConnection } = await import("../../src/lib/db/providers.ts");
@@ -69,8 +71,9 @@ async function pinnedTurn(
     config: { maxRetries: 0, retryDelayMs: 0, fallbackDelayMs: 0, maxGlobalAttempts: 1 },
   };
   const sessionId = `${name}-session`;
-  recordSessionModelUsage(sessionId, name, SMALL, "cursor");
-  assert.equal(getLastSessionModel(sessionId, name), SMALL, "the session starts pinned");
+  const scopedSessionId = scopeHandoffSessionId(sessionId, undefined)!;
+  recordSessionModelUsage(scopedSessionId, name, SMALL, "cursor");
+  assert.equal(getLastSessionModel(scopedSessionId, name), SMALL, "the session starts pinned");
 
   const calls: string[] = [];
   const response = await handleComboChat({
@@ -87,7 +90,7 @@ async function pinnedTurn(
       return model === SMALL ? pinnedRejection : largerResponse;
     },
   });
-  return { response, calls, pinnedAfter: getLastSessionModel(sessionId, name) };
+  return { response, calls, pinnedAfter: getLastSessionModel(scopedSessionId, name) };
 }
 
 test("a pinned 200k model that overflows on a 300k prompt falls through to the larger target and the pin moves", async () => {
@@ -173,7 +176,8 @@ test("nested execute mode excludes the overflowing pin before dispatching the ch
     },
   };
   const sessionId = `${name}-session`;
-  recordSessionModelUsage(sessionId, name, SMALL, "cursor");
+  const scopedSessionId = scopeHandoffSessionId(sessionId, undefined)!;
+  recordSessionModelUsage(scopedSessionId, name, SMALL, "cursor");
   const calls: string[] = [];
   const response = await handleComboChat({
     combo,
@@ -192,7 +196,7 @@ test("nested execute mode excludes the overflowing pin before dispatching the ch
   });
   assert.equal(response.status, 200);
   assert.deepEqual(calls, [SMALL, LARGE], "the nested child is reached without retrying the pin");
-  assert.equal(getLastSessionModel(sessionId, child.name), LARGE);
+  assert.equal(getLastSessionModel(scopedSessionId, child.name), LARGE);
   await response.text();
 });
 
