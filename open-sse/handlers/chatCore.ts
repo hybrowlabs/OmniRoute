@@ -2,6 +2,13 @@ import type {
   HttpAttemptSelection,
   HttpAttemptRejectionSlot,
 } from "../utils/providerHttpAttempts.ts";
+import {
+  configuredClaudeReplay,
+  withClaudeReplay,
+  flushClaudeReplay,
+} from "../services/claudeReplayContext.ts";
+import { ClaudeReplayError } from "../services/claudeReplayRedis.ts";
+import { createTranslationFailureResult as replayFailureResult } from "./chatCore/translationFailure.ts";
 import { finalizeTranslatedRequest } from "./chatCore/translatedRequestFinalize.ts";
 import { isPassiveCodex, adoptPassiveCodex } from "../services/tokenRefresh/passiveCodex.ts";
 import { isAntigravityRequestRefusal } from "../services/antigravity429Guard.ts";
@@ -407,32 +414,71 @@ type VideoBridgeLogParam = { observed: boolean; redaction: VideoBridgeLogRedacti
 // extractSystemRoleMessages extracted to chatCore/claudeSystemRole.ts (#3501); re-exported above so
 // existing importers (e.g. tests/unit/system-role-extraction.test.ts) keep resolving it from here.
 export async function handleChatCore(args: Parameters<typeof handleChatCoreInner>[0]) {
-  // One immutable owner snapshot for this invocation, including delayed stream callbacks.
-  let fence: CodexConnectionFence | null = null;
-  try {
-    if (args.modelInfo?.provider === "codex") {
-      if (isPassiveCodex("codex")) {
-        const credentials = args.credentials ?? {};
-        fence = captureCodexConnectionOwnerFence(credentials, args.connectionId);
-        const adopted = await adoptPassiveCodex(credentials);
-        fence = adoptCodexConnectionFence(fence, credentials, adopted, args.connectionId);
-        if (args.credentials) Object.assign(args.credentials, adopted);
-      } else {
-        fence = captureCodexConnectionFence(args.credentials ?? {}, args.connectionId);
+  // One immutable Codex connection-fence owner snapshot per invocation (upstream 3.8.55), including
+  // delayed stream callbacks. Non-codex providers get a null fence and run unchanged.
+  const execute = async () => {
+    // One immutable owner snapshot for this invocation, including delayed stream callbacks.
+    let fence: CodexConnectionFence | null = null;
+    try {
+      if (args.modelInfo?.provider === "codex") {
+        if (isPassiveCodex("codex")) {
+          const credentials = args.credentials ?? {};
+          fence = captureCodexConnectionOwnerFence(credentials, args.connectionId);
+          const adopted = await adoptPassiveCodex(credentials);
+          fence = adoptCodexConnectionFence(fence, credentials, adopted, args.connectionId);
+          if (args.credentials) Object.assign(args.credentials, adopted);
+        } else {
+          fence = captureCodexConnectionFence(args.credentials ?? {}, args.connectionId);
+        }
       }
+    } catch (error) {
+      if (error instanceof StaleCodexOperationError)
+        return createErrorResult(409, error.message, null, error.code);
+      throw error;
     }
-  } catch (error) {
-    if (error instanceof StaleCodexOperationError)
-      return createErrorResult(409, error.message, null, error.code);
-    throw error;
-  }
-  return runWithCodexConnectionFence(fence, async () => {
-    const result = await withResilienceActionsContext([args], (forwarded) =>
-      handleChatCoreInner(forwarded)
+    return runWithCodexConnectionFence(fence, async () => {
+      const result = await withResilienceActionsContext([args], (forwarded) =>
+        handleChatCoreInner(forwarded)
+      );
+      if (result?.response) bindCodexResponseFence(result.response, fence);
+      return result;
+    });
+  };
+  // Opt-in first-party Claude replay. Scope comes only from authenticated metadata,
+  // never client headers/body. Other providers retain their existing behavior.
+  if (
+    args.modelInfo?.provider !== "claude" ||
+    !process.env.CLAUDE_REPLAY_REDIS_URL ||
+    (args.videoBridgeLog as VideoBridgeLogParam | undefined)?.observed === true
+  )
+    return execute();
+  try {
+    const backend = await configuredClaudeReplay();
+    const scope = args.apiKeyInfo?.id;
+    if (!backend || !scope) throw new ClaudeReplayError("CLAUDE_REPLAY_UNAVAILABLE");
+    return await withClaudeReplay(
+      backend,
+      {
+        scope,
+        provider: args.modelInfo.provider,
+        model: applyClaudeEffortVariant({
+          provider: args.modelInfo.provider,
+          effectiveModel: args.modelInfo.model,
+          body: null,
+          sourceFormat: FORMATS.OPENAI,
+        }).effectiveModel,
+      },
+      args.body,
+      async () => {
+        const result = await execute();
+        await flushClaudeReplay();
+        return result;
+      }
     );
-    if (result?.response) bindCodexResponseFence(result.response, fence);
-    return result;
-  });
+  } catch (error) {
+    if (!(error instanceof ClaudeReplayError)) throw error;
+    return replayFailureResult(error.statusCode, error.message, error.code);
+  }
 }
 
 async function readLatestRefreshToken(connectionId: string): Promise<string | null> {

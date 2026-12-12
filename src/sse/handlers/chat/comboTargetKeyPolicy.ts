@@ -10,7 +10,10 @@
  */
 
 import { isReservedComboName } from "@/lib/combos/autoNames";
-import { isModelBlockedByPatterns } from "@/lib/db/apiKeys";
+import {
+  isModelAllowedForKey as checkStoredModelPolicy,
+  isModelBlockedByPatterns,
+} from "@/lib/db/apiKeys";
 import { ALL_COMBOS_ACCESS_RULE } from "@/shared/constants/comboAccess";
 import { isComboNameAllowedForKey } from "@/shared/utils/apiKeyPolicy";
 import { hasApiKeyModelRestrictions } from "@/shared/utils/resolvedModelAccess";
@@ -98,6 +101,22 @@ export async function comboTargetPassesKeyModelPolicy(
 
   if (!hasApiKeyModelRestrictions(apiKeyInfo)) return true;
 
+  // Hybrow role policy, identical to the deployed 3.8.53 behaviour for the baked roles. For a
+  // combo granted by allowedCombos (named or via the default `combo/*`):
+  //   - primary: its targets pass the per-key allow-list only; block patterns and group deny
+  //     rules still apply to every target (upstream 3.8.55 lets a combo the key names itself
+  //     override blockedModels, so the primary keeps the stricter 3.8.53 rule);
+  //   - replica: admitted outright, before any blockedModels check.
+  // Any other role (unset, e.g. a source install) follows upstream 3.8.55.
+  if (isExplicitlyAllowedComboForKey(apiKeyInfo, requestedModelStr, isVirtualAutoCombo)) {
+    const role = process.env.OMNIROUTE_DEPLOYMENT_ROLE;
+    if (role === "primary") {
+      return checkStoredModelPolicy(apiKey, targetModelStr, undefined, undefined, {
+        allowAuthorizedComboTarget: true,
+      });
+    }
+    if (role === "replica") return true;
+  }
   if (isComboNamedForKey(apiKeyInfo, requestedModelStr, isVirtualAutoCombo)) return true;
 
   if (await isModelBlockedByPatterns(apiKeyInfo.blockedModels, targetModelStr)) return false;

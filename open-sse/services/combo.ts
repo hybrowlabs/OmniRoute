@@ -17,6 +17,7 @@ import { runComboWithSafetyLatch } from "./combo/safetyStopLatch.ts";
 import { runComboWithNoReplayLatch } from "./combo/noReplayLatch.ts";
 
 import { recordComboFailure } from "./combo/failureTracker.ts";
+import { deleteSessionModelHistory } from "../../src/lib/db/contextHandoffs.ts";
 import { buildRecoveryHint } from "./combo/pinRecovery.ts";
 import { buildTargetTimeoutRunner } from "./combo/targetTimeoutRunner.ts";
 import { resolveCandidateBudget } from "./combo/candidateBudget.ts";
@@ -867,6 +868,7 @@ async function handleComboChatInner({
   nesting = null,
   hiddenModelsByProvider,
   clientManagedResponsesContext = false,
+  requestExcludedModel = null,
   perTargetAdmission = null,
   deferContextOverflowWhenCompressible = false,
   compressionExclusions,
@@ -936,6 +938,7 @@ async function handleComboChatInner({
   // falls through to the target iteration loop below. Implementations live in
   // combo/dispatchPrelude.ts; only the chaos + round-robin hand-offs are short
   // enough to stay inline.
+  let overflowExcludedModel = requestExcludedModel;
   if (pinnedModel && !hasAccountPreferences) {
     const pinnedDispatch = await tryPinnedModelDispatch({
       body,
@@ -952,6 +955,10 @@ async function handleComboChatInner({
       preContentTransportRecovery: resilienceSettings.streamRecovery.enabled === true,
       enforceComboMembership: hasScheduleExclusions,
       signal,
+      onContextOverflow: (model) => {
+        overflowExcludedModel = model;
+        if (effectiveSessionId) deleteSessionModelHistory(effectiveSessionId, combo.name);
+      },
     });
     if (pinnedDispatch) return pinnedDispatch;
   }
@@ -980,6 +987,7 @@ async function handleComboChatInner({
     sourceFormat,
     endpointPath,
     requestHeaders,
+    requestExcludedModel: overflowExcludedModel,
     runCombo: (nestedOptions) =>
       handleComboChat(
         { ...nestedOptions, endpointCapability, disableFallbackCompression },
@@ -1006,7 +1014,9 @@ async function handleComboChatInner({
           allCombos,
           clampComboDepth(config.maxComboDepth),
           hiddenModelsByProvider
-        ).map((target) => target.modelStr),
+        )
+          .filter((target) => !overflowExcludedModel || target.modelStr !== overflowExcludedModel)
+          .map((target) => target.modelStr),
         comboName: combo.name,
         body,
         strictBudgetCap:
@@ -1034,6 +1044,7 @@ async function handleComboChatInner({
         handleSingleModelWithTimeout,
         log,
         hiddenModelsByProvider,
+        requestExcludedModel: overflowExcludedModel,
       });
   if (pipelineDispatch) return pipelineDispatch;
   const runtimeUnitDispatch = await tryRuntimeUnitDispatch({
@@ -1060,6 +1071,7 @@ async function handleComboChatInner({
     sourceFormat,
     endpointPath,
     requestHeaders,
+    requestExcludedModel: overflowExcludedModel,
     runCombo: (nestedOptions) =>
       handleComboChat(
         { ...nestedOptions, endpointCapability, disableFallbackCompression },
@@ -1113,6 +1125,8 @@ async function handleComboChatInner({
       relayOptions,
       perTargetAdmission,
       heldAttempt,
+      requestExcludedModel: overflowExcludedModel,
+      contextCacheSessionId: effectiveSessionId,
       scheduleTime,
     });
     return resolveHeldTruncatedResponse(heldAttempt, roundRobinResponse);
@@ -1144,6 +1158,7 @@ async function handleComboChatInner({
     handleSingleModelWithTimeout,
     buildAutoCandidates,
     hiddenModelsByProvider,
+    requestExcludedModel: overflowExcludedModel,
     traceInvocationId,
   });
   if ("earlyResponse" in targetResolution) return targetResolution.earlyResponse;
