@@ -299,6 +299,9 @@ FROM runtime-os AS runner-base
 ARG OMNIROUTE_DEPLOYMENT_ROLE=primary
 ENV OMNIROUTE_DEPLOYMENT_ROLE=${OMNIROUTE_DEPLOYMENT_ROLE}
 
+# Hybrow: replica sync-sidecar invokes /bin/bash and GNU date +%3N (wolfi-base only ships busybox).
+RUN apk add --no-cache bash coreutils
+
 # Optional for MediaRecorder WebM uploads to MiniMax ASR. Keep the default image lean.
 ARG OMNIROUTE_INSTALL_FFMPEG=0
 RUN if [ "$OMNIROUTE_INSTALL_FFMPEG" = "1" ]; then \

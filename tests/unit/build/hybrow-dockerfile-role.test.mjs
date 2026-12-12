@@ -82,3 +82,12 @@ test("bundled Claude CLI stays on the Hybrow-pinned 2.1.308 and Codex on 0.165.0
   assert.doesNotMatch(dockerfile, /@anthropic-ai\/claude-code@2\.1\.260\b/);
   assert.match(dockerfile, /@openai\/codex@0\.165\.0\b/);
 });
+
+test("runner-base installs bash and GNU coreutils for replica sync-sidecar on Wolfi", () => {
+  const map = stages(dockerfile);
+  const base = map.get("runner-base");
+  assert.ok(base, "runner-base stage missing");
+  const apkLines = base.lines.filter((l) => /\bapk\s+add\b/.test(l)).join(" ");
+  assert.match(apkLines, /\bbash\b/, "runner-base must install bash for sync-sidecar");
+  assert.match(apkLines, /\bcoreutils\b/, "runner-base must install coreutils for GNU date +%3N");
+});
