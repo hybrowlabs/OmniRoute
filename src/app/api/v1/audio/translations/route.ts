@@ -11,6 +11,7 @@ import {
 } from "@omniroute/open-sse/config/audioRegistry.ts";
 import { resolveDynamicAudioProviders } from "@/app/api/v1/_shared/audioProviderNodes";
 import { errorResponse } from "@omniroute/open-sse/utils/error.ts";
+import { markTrustedEmptyAudioResponse } from "@omniroute/open-sse/utils/emptyTurnPolicy.ts";
 import { HTTP_STATUS } from "@omniroute/open-sse/config/constants.ts";
 import { enforceApiKeyPolicy } from "@/shared/utils/apiKeyPolicy";
 import {
@@ -180,6 +181,7 @@ async function translateWithModel(
       connectionId,
       startTime,
     });
+    response = markTrustedEmptyAudioResponse(response);
     saveCallLog({
       method: "POST",
       path: "/v1/audio/translations",

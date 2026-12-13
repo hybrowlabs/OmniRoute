@@ -30,6 +30,7 @@ type EmptyTurnExecution = {
 // Internal response identities only: no header can grant this policy. The
 // execution boundary establishes origin; native bytes establish termination.
 const executions = new WeakMap<Response, EmptyTurnExecution>();
+const trustedEmptyAudioResponses = new WeakSet<Response>();
 const MAX_FRAME_CHARS = 1_048_576;
 
 // Azure resource endpoints documented by the official Foundry API.
@@ -351,8 +352,21 @@ export function markEmptyTurnExecution(
   return observed;
 }
 
+/**
+ * Mark an HTTP 200 audio transcription/translation response as allowed to carry
+ * an empty transcript (e.g. silent/non-speech chunks where STT returns
+ * `{"text":""}` or empty plain text/SRT/VTT).
+ */
+export function markTrustedEmptyAudioResponse(response: Response): Response {
+  if (response.ok) {
+    trustedEmptyAudioResponses.add(response);
+  }
+  return response;
+}
+
 /** True only after an executed native protocol supplied its ordinary terminal. */
 export function hasTrustedEmptyTurn(response: Response): boolean {
+  if (trustedEmptyAudioResponses.has(response)) return true;
   const state = executions.get(response);
   return (
     !!state &&
@@ -390,6 +404,7 @@ export function getEmptyTurnDiagnostics(response: Response) {
  * chat.ts wrapper already routes through here, so both travel the same path to the combo.
  */
 export function inheritEmptyTurnPolicy(source: Response, target: Response): Response {
+  if (trustedEmptyAudioResponses.has(source)) trustedEmptyAudioResponses.add(target);
   const execution = executions.get(source);
   if (execution) executions.set(target, execution);
   return inheritTruncatedStreamPolicy(source, target);
