@@ -18,6 +18,7 @@ import {
 } from "@omniroute/open-sse/config/audioRegistry.ts";
 import { resolveDynamicAudioProviders } from "@/app/api/v1/_shared/audioProviderNodes";
 import { errorResponse } from "@omniroute/open-sse/utils/error.ts";
+import { markTrustedEmptyAudioResponse } from "@omniroute/open-sse/utils/emptyTurnPolicy.ts";
 import { HTTP_STATUS } from "@omniroute/open-sse/config/constants.ts";
 import { getCombinedModelAliases } from "@/sse/services/model";
 import { resolveModel } from "@omniroute/open-sse/services/wildcardRouter.ts";
@@ -286,6 +287,7 @@ async function transcribeWithModel(
       latencyMs: Date.now() - startTime,
       requestId,
     });
+    response = markTrustedEmptyAudioResponse(response);
     saveCallLog({
       id: requestId,
       method: "POST",

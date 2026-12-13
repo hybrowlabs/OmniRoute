@@ -403,7 +403,7 @@ function isEmptyAlternativeJson(
   if (isRecord(json.response) && isGeminiJson(json.response)) {
     return !geminiJsonHasContent(json.response);
   }
-  if ("text" in json) return !hasText(json.text);
+  if ("text" in json) return !hasText(json.text) && !permitsEmptyTurn();
   // Keep other structured payloads (for example embeddings) opaque to the chat quality gate.
   return Object.keys(json).length === 0;
 }
@@ -999,6 +999,11 @@ export async function validateResponseQuality(
   }
 
   if (!isJson && !contentType.includes("text/")) {
+    return { valid: true };
+  }
+  // Audio transcription/translation routes return text/plain (e.g. text/srt/vtt)
+  // and may legitimately be empty on silent chunks.
+  if (!isJson && permitsEmptyTurn()) {
     return { valid: true };
   }
 
