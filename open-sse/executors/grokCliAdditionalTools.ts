@@ -12,18 +12,21 @@ import { collectResponsesTools } from "../translator/request/openai-responses/ad
 
 type JsonRecord = Record<string, unknown>;
 
+// Grok Build also answers 422 to the Codex discovery history items (`tool_search_call`,
+// `tool_search_output`). Their resolved tool definitions are merged into `tools` like
+// `additional_tools`; the call/output markers themselves have no Grok equivalent and are dropped.
 function isAdditionalToolsItem(item: unknown): boolean {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+  const type = (item as JsonRecord).type;
   return (
-    !!item &&
-    typeof item === "object" &&
-    !Array.isArray(item) &&
-    (item as JsonRecord).type === "additional_tools"
+    type === "additional_tools" || type === "tool_search_call" || type === "tool_search_output"
   );
 }
 
 /**
- * Return a copy of a Responses request body with every `additional_tools` input item merged
- * into `tools` (explicit top-level tools win on name collisions) and removed from `input`.
+ * Return a copy of a Responses request body with every `additional_tools` and
+ * `tool_search_output` input item merged into `tools` (explicit top-level tools win on name
+ * collisions) and removed from `input`, together with `tool_search_call` markers.
  * The input body is never mutated, and a body without such items is returned as is.
  */
 export function hoistGrokBuildAdditionalTools(body: unknown): unknown {

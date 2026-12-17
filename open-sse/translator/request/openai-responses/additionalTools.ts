@@ -44,6 +44,16 @@ function mergeNamespaceTools(first: unknown, second: unknown): unknown[] {
 }
 
 /**
+ * Input items that carry tool definitions for the response: `additional_tools` (declared up
+ * front) and `tool_search_output` (the definitions a tool_search call resolved, replayed in
+ * history). A tool the model later calls by name must stay declared for strict upstreams, so
+ * both feed the same tool list.
+ */
+export function isToolDeclarationItem(item: JsonRecord): boolean {
+  return item.type === "additional_tools" || item.type === "tool_search_output";
+}
+
+/**
  * Collect all Responses tool declarations before downgrading to Chat Completions.
  *
  * Most clients use the top-level `tools` array. Newer agent clients may instead add one or
@@ -63,7 +73,7 @@ export function collectResponsesTools(rootTools: unknown, inputItems: unknown[])
 
   for (const itemValue of inputItems) {
     const item = toRecord(itemValue);
-    if (item.type === "additional_tools" && Array.isArray(item.tools)) {
+    if (isToolDeclarationItem(item) && Array.isArray(item.tools)) {
       sources.push(item.tools);
     }
   }

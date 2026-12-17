@@ -37,6 +37,8 @@ import {
   SYNTHETIC_RESPONSES_SEQUENCE_NUMBER,
   buildSyntheticResponsesFailedEvent,
   buildSyntheticResponsesFailureId,
+  withResponsesFailureContext,
+  type ResponsesStreamContext,
 } from "./responsesSequence.ts";
 import { withUpstreamErrorDetail } from "./upstreamErrorDetail.ts";
 import { mergeAbortSignalsUnpinned } from "../executors/base/mergeAbortSignals.ts";
@@ -132,18 +134,51 @@ function readRetryAfterSeconds(headers: Headers): number | null {
 }
 
 /**
- * Reshapes an already-sanitized upstream error body into the Responses API
- * convention (`{"type":"error",...}`) for the dynamic real-upstream-body branch
- * of the slow path (#13431). The body reaching here is Chat-Completions-shaped
+ * Read the response identity out of the route's `response.in_progress` startup frame, so a
+ * terminal `response.failed` continues the same response instead of starting a new one.
+ * Transport-only startup frames (SSE comments, chat chunks) carry no identity.
+ */
+function readStartupResponseContext(frame?: Uint8Array): ResponsesStreamContext | undefined {
+  if (!frame) return undefined;
+  try {
+    const text = new TextDecoder().decode(frame);
+    if (!text.startsWith("data: ")) return undefined;
+    const event = JSON.parse(text.slice("data: ".length).trim());
+    const response = event?.response;
+    if (!response || typeof response.id !== "string") return undefined;
+    return {
+      id: response.id,
+      ...(typeof response.created_at === "number" ? { createdAt: response.created_at } : {}),
+      ...(typeof event.sequence_number === "number"
+        ? { lastSequenceNumber: event.sequence_number }
+        : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Reshapes an already-sanitized upstream error body into Responses API data payloads
+ * (JSON, one per SSE `data:` line) for the dynamic real-upstream-body branch of the slow
+ * path (#13431): the stream already committed to HTTP 200 and then the handler returned
+ * an HTTP error. The body reaching here is Chat-Completions-shaped
  * (`{"error":{message,type,code}}`, the combo/handler failure convention) most of
  * the time, but may also be a bare `{message}` or unparseable text — every shape
  * must still produce a non-empty `message` so the client never sees an opaque
  * frame (never crash the stream on a malformed body).
+ *
+ * A bare `{"type":"error"}` frame is read by Responses clients (Codex) as a dropped
+ * connection ("stream closed before response.completed"). The real error therefore goes
+ * out first as a terminal `response.failed` carrying the code, message, status and retry
+ * hint, so the client can surface it; the legacy `error` frame follows unchanged for
+ * clients that read it (its fields are part of the established contract). Whether a given
+ * client still retries on a non-fatal code is up to that client.
  */
-function buildResponsesErrorDataLine(
+function buildResponsesErrorDataLines(
   text: string,
-  meta: { status: number; retryAfterSeconds: number | null }
-): string {
+  meta: { status: number; retryAfterSeconds: number | null; startupFrame?: Uint8Array }
+): string[] {
   const trimmed = text.trim();
   let parsed: Record<string, unknown> | null = null;
   if (trimmed) {
@@ -190,37 +225,58 @@ function buildResponsesErrorDataLine(
     message: errorObj?.message,
   });
   if (safety) {
-    return JSON.stringify(
-      buildSyntheticResponsesFailedEvent({
-        id: buildSyntheticResponsesFailureId(),
-        object: "response",
-        status: "failed",
-        error: {
-          type: "invalid_request_error",
-          code: safety.code,
-          message,
-          param,
-          status_code: safety.status,
-        },
-      })
-    );
+    return [
+      JSON.stringify(
+        buildSyntheticResponsesFailedEvent({
+          id: buildSyntheticResponsesFailureId(),
+          object: "response",
+          status: "failed",
+          error: {
+            type: "invalid_request_error",
+            code: safety.code,
+            message,
+            param,
+            status_code: safety.status,
+          },
+        })
+      ),
+    ];
   }
-  return JSON.stringify({
-    type: "error",
-    code,
-    message,
-    param,
-    error: {
-      type: errorType || "stream_error",
-      code: code || errorType || "stream_error",
+  const failed = withResponsesFailureContext(
+    buildSyntheticResponsesFailedEvent({
+      id: buildSyntheticResponsesFailureId(),
+      object: "response",
+      status: "failed",
+      error: {
+        type: errorType || "stream_error",
+        code: code || errorType || "stream_error",
+        message,
+        param,
+        ...statusFields,
+      },
+      output: [],
+    }),
+    readStartupResponseContext(meta.startupFrame)
+  );
+  return [
+    JSON.stringify(failed),
+    JSON.stringify({
+      type: "error",
+      code,
       message,
       param,
-    },
-    // #14330: was hardcoded to 0 — see OPENAI_RESPONSES_ERROR_FRAME above.
-    sequence_number: SYNTHETIC_RESPONSES_SEQUENCE_NUMBER,
-    ...statusFields,
-    ...extras,
-  });
+      error: {
+        type: errorType || "stream_error",
+        code: code || errorType || "stream_error",
+        message,
+        param,
+      },
+      // #14330: was hardcoded to 0 — see OPENAI_RESPONSES_ERROR_FRAME above.
+      sequence_number: SYNTHETIC_RESPONSES_SEQUENCE_NUMBER,
+      ...statusFields,
+      ...extras,
+    }),
+  ];
 }
 
 export type EarlyStreamKeepaliveOptions = {
@@ -753,18 +809,24 @@ export async function withEarlyStreamKeepalive(
             // change. Frame the (already-sanitized) body as an in-band error event
             // instead of forwarding raw JSON, which would be malformed SSE.
             const text = response.body ? await response.text().catch(() => "") : "";
-            const dataLine =
+            const dataLines =
               errorFrameFormat === "responses"
-                ? buildResponsesErrorDataLine(text, {
+                ? buildResponsesErrorDataLines(text, {
                     status: response.status,
                     retryAfterSeconds: readRetryAfterSeconds(response.headers),
+                    startupFrame,
                   })
-                : text.trim() ||
-                  JSON.stringify({ error: { message: "stream_error", type: "stream_error" } });
-            const framed =
-              errorFrameFormat === "anthropic"
-                ? `event: error\ndata: ${dataLine}\n\n`
-                : `data: ${dataLine}\n\n`;
+                : [
+                    text.trim() ||
+                      JSON.stringify({ error: { message: "stream_error", type: "stream_error" } }),
+                  ];
+            const framed = dataLines
+              .map((dataLine) =>
+                errorFrameFormat === "anthropic"
+                  ? `event: error\ndata: ${dataLine}\n\n`
+                  : `data: ${dataLine}\n\n`
+              )
+              .join("");
             const framedBytes = ENCODER.encode(framed);
             controller.enqueue(framedBytes);
             recordClientBytes(framedBytes);
