@@ -694,8 +694,11 @@ export function openaiResponsesToOpenAIRequest(
       continue;
     }
 
-    // Skip Responses-only search metadata. tool_search_call/tool_search_result
-    // are Codex's dynamic tool-discovery items; web_search_call is emitted by
+    // Skip Responses-only search metadata. tool_search_call/tool_search_output
+    // (and the legacy tool_search_result spelling) are the dynamic tool-discovery
+    // items. The tool definitions a tool_search_output resolved are not lost: they
+    // are merged into the declared tool list by collectResponsesTools() above, so a
+    // later call to a discovered tool still has its schema. web_search_call is emitted by
     // OmniRoute's web-search fallback alongside function_call_output, which
     // already carries the result for Chat Completions. image_generation_call is
     // the image the model made on an earlier turn (a base64 result the client
@@ -705,6 +708,7 @@ export function openaiResponsesToOpenAIRequest(
     if (
       itemType === "tool_search_call" ||
       itemType === "tool_search_result" ||
+      itemType === "tool_search_output" ||
       itemType === "web_search_call" ||
       itemType === "image_generation_call"
     ) {
