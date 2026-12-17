@@ -134,15 +134,6 @@ function readRetryAfterSeconds(headers: Headers): number | null {
 }
 
 /**
- * Reshapes an already-sanitized upstream error body into the Responses API
- * convention (`{"type":"error",...}`) for the dynamic real-upstream-body branch
- * of the slow path (#13431). The body reaching here is Chat-Completions-shaped
- * (`{"error":{message,type,code}}`, the combo/handler failure convention) most of
- * the time, but may also be a bare `{message}` or unparseable text — every shape
- * must still produce a non-empty `message` so the client never sees an opaque
- * frame (never crash the stream on a malformed body).
- */
-/**
  * Read the response identity out of the route's `response.in_progress` startup frame, so a
  * terminal `response.failed` continues the same response instead of starting a new one.
  * Transport-only startup frames (SSE comments, chat chunks) carry no identity.
@@ -168,14 +159,21 @@ function readStartupResponseContext(frame?: Uint8Array): ResponsesStreamContext 
 }
 
 /**
- * Data payloads (JSON, one per SSE `data:` line) for a Responses stream that already
- * committed to HTTP 200 and then received an HTTP error from the handler.
+ * Reshapes an already-sanitized upstream error body into Responses API data payloads
+ * (JSON, one per SSE `data:` line) for the dynamic real-upstream-body branch of the slow
+ * path (#13431): the stream already committed to HTTP 200 and then the handler returned
+ * an HTTP error. The body reaching here is Chat-Completions-shaped
+ * (`{"error":{message,type,code}}`, the combo/handler failure convention) most of
+ * the time, but may also be a bare `{message}` or unparseable text — every shape
+ * must still produce a non-empty `message` so the client never sees an opaque
+ * frame (never crash the stream on a malformed body).
  *
  * A bare `{"type":"error"}` frame is read by Responses clients (Codex) as a dropped
- * connection — "stream closed before response.completed" — and the same request is
- * replayed. The real error therefore goes out first as a terminal `response.failed`
- * carrying the code, message, status and retry hint; the legacy `error` frame follows
- * unchanged for clients that read it (its fields are part of the established contract).
+ * connection ("stream closed before response.completed"). The real error therefore goes
+ * out first as a terminal `response.failed` carrying the code, message, status and retry
+ * hint, so the client can surface it; the legacy `error` frame follows unchanged for
+ * clients that read it (its fields are part of the established contract). Whether a given
+ * client still retries on a non-fatal code is up to that client.
  */
 function buildResponsesErrorDataLines(
   text: string,
