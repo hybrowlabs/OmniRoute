@@ -76,6 +76,8 @@ type ClaudePassthroughBodyInput = {
     options?: { preserveToolResultBlocks?: boolean }
   ) => void;
   applyReasoningRuleDirective: (bodyInput: unknown, targetFormat?: "claude") => unknown;
+  /** Router-name -> Anthropic id for advisor tool models (see resolveAdvisorToolModels). */
+  advisorModelMap?: ReadonlyMap<string, string>;
   log?: LoggerLike;
 };
 
@@ -105,6 +107,7 @@ export function buildClaudePassthroughBody({
   connectionCacheOverride,
   normalizeClaudeUpstreamMessages,
   applyReasoningRuleDirective,
+  advisorModelMap,
   log,
 }: ClaudePassthroughBodyInput): Record<string, unknown> {
   // applyReasoningRuleDirective returns unknown; the hoist helper requires a record.
@@ -143,8 +146,9 @@ export function buildClaudePassthroughBody({
     stripClaudeRejectedTopLevelFields(translatedBody, clientHeaders);
   }
   if (provider === "claude" || provider === "anthropic") {
-    // Claude Code names the advisor tool's model with the OmniRoute alias (claude-opus-5.5).
-    normalizeAdvisorToolModels(translatedBody);
+    // Claude Code names the advisor tool's model with the OmniRoute alias (claude-opus-5.5) or a
+    // router combo name (intelligent-planner); an unresolvable name drops the tool, not the request.
+    normalizeAdvisorToolModels(translatedBody, advisorModelMap);
   }
 
   // Legacy models reject role:"system" messages. Supported models accept
