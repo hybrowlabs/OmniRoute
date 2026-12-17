@@ -36,6 +36,7 @@ import {
 } from "./chatCore/contextEstimation.ts";
 import { resolveLastResortMessageBudget } from "./chatCore/lastResortBudget.ts";
 import { buildClaudePassthroughBody } from "./chatCore/claudePassthroughBody.ts";
+import { resolveAdvisorToolModels } from "./chatCore/claudeAdvisorToolResolve.ts";
 export {
   extractSystemRoleMessages,
   hoistLeadingTextSystemMessages,
@@ -2566,6 +2567,10 @@ async function handleChatCoreInner({
     } else if (isClaudePassthrough) {
       // Pure passthrough: forward the body as-is without OpenAI round-trip (#1359). Extracted to
       // chatCore/claudePassthroughBody.ts (chatCore slice 2).
+      const advisorModelMap =
+        provider === "claude" || provider === "anthropic"
+          ? await resolveAdvisorToolModels(body, log)
+          : undefined;
       translatedBody = buildClaudePassthroughBody({
         body,
         provider,
@@ -2577,6 +2582,7 @@ async function handleChatCoreInner({
         connectionCacheOverride,
         normalizeClaudeUpstreamMessages,
         applyReasoningRuleDirective,
+        advisorModelMap,
         log,
       });
     } else {
